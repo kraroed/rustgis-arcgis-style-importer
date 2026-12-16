@@ -313,6 +313,11 @@ pub fn import_style(source: &Path, output_file: &Path) -> Result<Value> {
     let picture_fill_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMPictureFill")>0).count();
     let picture_stroke_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMPictureStroke")>0).count();
     let gradient_stroke_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMGradientStroke")>0).count();
+    let picture_marker_items=items.iter().filter(|item| {
+        native_geometry(item)==Some("Point") && find_image_data_url(&item.cim)
+            .and_then(|url| url.split_once(',').map(|(_,data)| data.trim()))
+            .is_some_and(|data| !data.is_empty() && data.len()<=2*1024*1024)
+    }).count();
     let simplified_items=items.iter().filter(|item| {
         ["CIMPictureFill","CIMPictureStroke","CIMGradientStroke","CIMGeometricEffectOffset","CIMPolarContinuousColorRamp"]
             .iter().any(|kind| count_cim_type(&item.cim,kind)>0)
@@ -326,10 +331,13 @@ pub fn import_style(source: &Path, output_file: &Path) -> Result<Value> {
     if simplified_items>0 {
         messages.push(format!("{simplified_items} symbol(s) were simplified because RustGIS cannot represent all ArcGIS symbol layers and effects."));
     }
+    if picture_marker_items>0 {
+        messages.push(format!("Embedded point marker images preserved in {picture_marker_items} symbol(s)."));
+    }
     if picture_fill_items>0 || picture_stroke_items>0 || gradient_stroke_items>0 {
         messages.push(format!("Texture/effect details not preserved: picture fills in {picture_fill_items} symbol(s), picture strokes in {picture_stroke_items}, and gradient strokes in {gradient_stroke_items}."));
     }
-    Ok(json!({"messages":messages,"style_items":items.len(),"imported_items":imported,"skipped_items":skipped,"simplified_items":simplified_items,"picture_fill_items":picture_fill_items,"picture_stroke_items":picture_stroke_items,"gradient_stroke_items":gradient_stroke_items,"output_file":output_file.display().to_string()}))
+    Ok(json!({"messages":messages,"style_items":items.len(),"imported_items":imported,"skipped_items":skipped,"simplified_items":simplified_items,"picture_marker_items":picture_marker_items,"picture_fill_items":picture_fill_items,"picture_stroke_items":picture_stroke_items,"gradient_stroke_items":gradient_stroke_items,"output_file":output_file.display().to_string()}))
 }
 
 #[cfg(test)]
@@ -379,6 +387,7 @@ mod tests {
         assert_eq!(result["skipped_items"], 0);
         assert_eq!(result["simplified_items"], 1);
         assert_eq!(result["picture_fill_items"], 1);
+        assert_eq!(result["picture_marker_items"], 1);
         assert!(output.is_file());
         let native: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
         assert_eq!(native["format"], 2);
