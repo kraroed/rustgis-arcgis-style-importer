@@ -355,18 +355,25 @@ mod tests {
         db.execute("CREATE TABLE ITEMS (ITEM INTEGER, CLASS TEXT, CATEGORY TEXT, NAME TEXT, TAGS TEXT, CONTENT TEXT)", []).unwrap();
         db.execute("INSERT INTO ITEMS (ITEM, CLASS, CATEGORY, NAME, TAGS, CONTENT) VALUES (1, 'Point Symbol', 'Test', 'Test marker', 'demo', ?1)",
             [r#"{"type":"CIMPointSymbol","image":"data:image/png;base64,\niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=\n","symbol":{"type":"CIMSymbolReference","symbol":{"type":"CIMPointSymbol","symbolLayers":[{"type":"CIMCharacterMarker"}]}}}"#.to_string() + "\0"]).unwrap();
+        db.execute("INSERT INTO ITEMS (ITEM, CLASS, CATEGORY, NAME, TAGS, CONTENT) VALUES (2, 'Polygon Fill', 'Test', 'Textured polygon', 'demo', ?1)",
+            [r#"{"type":"CIMPolygonSymbol","symbolLayers":[{"type":"CIMPictureFill"}]}"#]).unwrap();
         drop(db);
 
-        let items = read_items(&source).unwrap();
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].name, "Test marker");
         let output = temp.path().join("sample.rgisstyle");
-        write_outputs(&items, &output).unwrap();
+        let result = import_style(&source, &output).unwrap();
+        assert_eq!(result["style_items"], 2);
+        assert_eq!(result["imported_items"], 2);
+        assert_eq!(result["skipped_items"], 0);
+        assert_eq!(result["simplified_items"], 1);
+        assert_eq!(result["picture_fill_items"], 1);
         assert!(output.is_file());
         let native: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
         assert_eq!(native[0]["name"], "Test marker");
         assert_eq!(native[0]["geometry"], "Point");
         assert_eq!(native[0]["renderer"]["Single"]["marker"]["Picture"], "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=");
+        assert_eq!(native[1]["name"], "Textured polygon");
+        assert_eq!(native[1]["geometry"], "Polygon");
+        assert!(result["messages"].as_array().unwrap().iter().any(|m| m.as_str().unwrap().contains("picture fills")));
 
     }
 }
