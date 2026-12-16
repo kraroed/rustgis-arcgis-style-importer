@@ -4,7 +4,7 @@ use anyhow::{bail, Context, Result};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[derive(Debug, Clone)]
 struct StyleItem {
@@ -180,35 +180,6 @@ fn kind(item: &StyleItem) -> &'static str {
     else { "unknown" }
 }
 
-fn qgis_symbol(item: &StyleItem, index: usize) -> Option<String> {
-    let ty = kind(item);
-    if ty == "unknown" { return None; }
-    let rgb = find_rgb(&item.cim).unwrap_or([128, 128, 128]);
-    let color = format!("{},{},{}", rgb[0], rgb[1], rgb[2]);
-    let alpha = find_number(&item.cim, &["alpha", "transparency"]).unwrap_or(1.0).clamp(0.0, 1.0);
-    let layer = match ty {
-        "marker" => {
-            let size = find_number(&item.cim, &["size"]).unwrap_or(2.0).clamp(0.1, 100.0);
-            format!(r#"<layer class="SimpleMarker" enabled="1" locked="0" pass="0"><prop k="name" v="circle"/><prop k="color" v="{color},255"/><prop k="outline_color" v="35,35,35,255"/><prop k="outline_width" v="0.2"/><prop k="size" v="{size}"/><prop k="size_unit" v="MM"/></layer>"#)
-        }
-        "line" => {
-            let width = find_number(&item.cim, &["width"]).unwrap_or(0.5).clamp(0.05, 20.0);
-            format!(r#"<layer class="SimpleLine" enabled="1" locked="0" pass="0"><prop k="line_color" v="{color},255"/><prop k="line_width" v="{width}"/><prop k="line_width_unit" v="MM"/></layer>"#)
-        }
-        _ => format!(r#"<layer class="SimpleFill" enabled="1" locked="0" pass="0"><prop k="color" v="{color},255"/><prop k="style" v="solid"/><prop k="outline_color" v="35,35,35,255"/><prop k="outline_style" v="solid"/><prop k="outline_width" v="0.2"/></layer>"#),
-    };
-    let _ = index;
-    Some(format!(
-        r#"<symbol name="{}" type="{}" alpha="{}" clip_to_extent="1" force_rhr="0">{}</symbol>"#,
-        xml_escape(&item.name), ty, alpha, layer
-    ))
-}
-
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-        .replace('"', "&quot;").replace('\'', "&apos;")
-}
-
 fn find_image_data_url(value: &Value) -> Option<&str> {
     match value {
         Value::String(text) if text.starts_with("data:image/") && text.contains(";base64,") => Some(text),
@@ -336,12 +307,6 @@ mod tests {
         assert_eq!(kind(&fill), "fill");
     }
     #[test]
-    fn finds_rgb_color_and_escapes_xml() {
-        assert_eq!(find_rgb(&json!({"color":{"type":"CIMRGBColor","values":[12,34,56,100]}})), Some([12,34,56]));
-        assert_eq!(xml_escape("a&<b>"), "a&amp;&lt;b&gt;");
-    }
-
-    #[test]
     fn converts_stylx_fixture_to_native_library() {
         let temp = tempfile::tempdir().unwrap();
         let source = temp.path().join("sample.stylx");
@@ -357,7 +322,7 @@ mod tests {
         let output = temp.path().join("sample.rgisstyle");
         write_outputs(&items, &output).unwrap();
         assert!(output.is_file());
-        let native: Value = serde_json::from_slice(&fs::read(output.join("sample.rgisstyle")).unwrap()).unwrap();
+        let native: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
         assert_eq!(native[0]["name"], "Test marker");
         assert_eq!(native[0]["geometry"], "Point");
         assert_eq!(native[0]["renderer"]["Single"]["marker"]["Picture"], "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=");
