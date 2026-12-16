@@ -59,7 +59,7 @@ jobs:
                   json.dumps({
                       **json.loads((root / "plugin.json").read_text()),
                       "run": {platform: [f"bin/{platform}/{binary}"]},
-                  }, indent=2) + "\\n",
+                  }, indent=2) + "\n",
                   encoding="utf-8",
               )
               (package / "LICENSE").write_bytes((root / "LICENSE").read_bytes())
