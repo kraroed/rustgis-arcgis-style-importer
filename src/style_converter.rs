@@ -1,5 +1,5 @@
 //! ArcGIS Pro .stylx importer. Preserves original CIM JSON while producing
-//! a portable RustGIS style document and a best-effort QGIS style library.
+//! Imports ArcGIS Pro CIM symbols into native RustGIS style items.
 use anyhow::{bail, Context, Result};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
