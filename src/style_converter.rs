@@ -303,7 +303,10 @@ fn write_outputs(items: &[StyleItem], output_file: &Path) -> Result<()> {
     let has_picture_markers=native.iter().any(|style| style.pointer("/renderer/Single/marker/Picture").is_some());
     let has_svg_markers=items.iter().any(|item| {
         native_geometry(item)==Some("Point")
-            && find_image_data_url(&item.cim).is_some_and(|url| url.starts_with("data:image/svg+xml;"))
+            && find_image_data_url(&item.cim).is_some_and(|url| {
+                url.starts_with("data:image/svg+xml;")
+                    && url.split_once(',').is_some_and(|(_,data)| data.trim().len()<=2*1024*1024)
+            })
     });
     let mut requires=Vec::new();
     if has_picture_markers { requires.push("picture-markers"); }
