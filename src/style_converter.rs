@@ -40,8 +40,8 @@ fn read_items(path: &Path) -> Result<Vec<StyleItem>> {
     let class_names: HashMap<i64, String> = if let Some(classes_table)=table_names.iter().find(|n| n.eq_ignore_ascii_case("classes")) {
         let sql=format!("SELECT ID, NAME FROM \"{}\"",classes_table.replace('"',"\"\""));
         let mut query=db.prepare(&sql)?;
-        query.query_map([],|row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?)))?
-            .collect::<rusqlite::Result<HashMap<_,_>>>()?
+        let rows=query.query_map([],|row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?)))?;
+        rows.collect::<rusqlite::Result<HashMap<_,_>>>()?
     } else {
         HashMap::new()
     };
@@ -400,7 +400,6 @@ mod tests {
 
         let output = temp.path().join("sample.rgisstyle");
         let items=read_items(&source).unwrap();
-        let result = import_style(&source, &output).unwrap();
         assert_eq!(items[0].class,"Point Symbol");
         assert_eq!(items[1].class,"Polygon Symbol");
         let result = import_style(&source, &output).unwrap();
