@@ -54,7 +54,7 @@ fn read_items(path: &Path) -> Result<Vec<StyleItem>> {
         .unwrap_or_else(|| " ORDER BY rowid".to_string());
     let sql = format!(
         "SELECT \"{}\", \"{}\", \"{}\", \"{}\", \"{}\" FROM \"{}\"{}",
-        name_col, class_col, category_col, tags_col, content_col, table.replace('"', "\""" ), order_by
+        name_col, class_col, category_col, tags_col, content_col, table.replace('"', "\"\""), order_by
     );
     let mut query = db.prepare(&sql).context("reading ArcGIS style items")?;
     let rows = query.query_map([], |row| {
