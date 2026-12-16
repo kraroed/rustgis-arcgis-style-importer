@@ -35,14 +35,22 @@
           "kind": "file",
           "mode": "path",
           "required": true,
-          "help": "Select an ArcGIS Pro .stylx file."
+          "help": "Select an ArcGIS Pro .stylx file.",
+          "extensions": [
+            "stylx"
+          ]
         },
         {
           "name": "out_path",
-          "label": "Save RustGIS style library (.rgisstyle)",
-          "kind": "text",
+          "label": "Save native RustGIS style library (.rgisstyle)",
+          "kind": "file",
+          "mode": "save",
           "required": true,
-          "help": "Choose the destination filename ending in .rgisstyle."
+          "extensions": [
+            "rgisstyle"
+          ],
+          "default": "imported.rgisstyle",
+          "help": "Choose where to save the imported RustGIS style library."
         }
       ]
     }
