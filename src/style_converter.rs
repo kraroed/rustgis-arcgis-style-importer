@@ -192,7 +192,7 @@ fn find_image_data_url(value: &Value) -> Option<&str> {
 fn count_cim_type(value: &Value, wanted: &str) -> usize {
     match value {
         Value::Object(map) => {
-            usize::from(map.get("type").and_then(Value::as_str) == Some(wanted))
+            (if map.get("type").and_then(Value::as_str) == Some(wanted) { 1 } else { 0 })
                 + map.values().map(|child| count_cim_type(child, wanted)).sum::<usize>()
         }
         Value::Array(values) => values.iter().map(|child| count_cim_type(child, wanted)).sum(),
@@ -322,6 +322,19 @@ pub fn import_style(source: &Path, output_file: &Path) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn counts_nested_cim_symbol_layers() {
+        let cim=json!({"type":"CIMPolygonSymbol","symbolLayers":[
+            {"type":"CIMPictureFill"},
+            {"type":"CIMGradientStroke","effects":[{"type":"CIMGeometricEffectOffset"}]},
+            {"type":"CIMPictureFill"}
+        ]});
+        assert_eq!(count_cim_type(&cim,"CIMPictureFill"),2);
+        assert_eq!(count_cim_type(&cim,"CIMGradientStroke"),1);
+        assert_eq!(count_cim_type(&cim,"CIMGeometricEffectOffset"),1);
+        assert_eq!(count_cim_type(&cim,"CIMPointSymbol"),0);
+    }
+
     #[test]
     fn classifies_common_cim_symbols() {
         let marker = StyleItem { name:"m".into(), class:"".into(), category:"".into(), tags:"".into(), cim:json!({"type":"CIMPointSymbol"}) };
