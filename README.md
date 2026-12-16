@@ -14,7 +14,7 @@ The source file is opened read-only. No QGIS installation, geodatabase tools, or
 - **ArcGIS Pro `.stylx`:** supported. The importer reads the SQLite style database and translates supported point, line, and polygon symbols to native RustGIS single-symbol styles.
 - **Legacy ArcMap `.style`:** not yet supported. It uses a different binary format and is not treated as a `.stylx` file.
 
-Complex ArcGIS symbol layers may be simplified. Items that cannot be represented are skipped and counted. Texture/picture fills and advanced multilayer effects are not fully preserved.
+Complex ArcGIS symbol layers may be simplified. Items that cannot be represented are skipped and counted. Embedded point-marker images are retained when they fit RustGIS limits; texture/picture fills, picture strokes, and advanced multilayer effects are reported but not fully preserved.
 
 ## Install
 Download the platform-specific `.rgplugin` from [GitHub Releases](https://github.com/kraroed/rustgis-arcgis-style-importer/releases) and install it in RustGIS using **Plugin Manager → Install From File**.
