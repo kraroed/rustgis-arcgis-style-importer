@@ -27,7 +27,7 @@
       "id": "import-arcgis-style",
       "name": "Import ArcGIS Style Library",
       "toolbox": "Styles",
-      "summary": "Imports ArcGIS Pro .stylx symbols into a native RustGIS .rgisstyle library.",
+      "summary": "Converts ArcGIS Pro .stylx symbols to RustGIS styles and reports texture/effect simplifications.",
       "params": [
         {
           "name": "path",
