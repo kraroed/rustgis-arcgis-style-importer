@@ -189,6 +189,17 @@ fn find_image_data_url(value: &Value) -> Option<&str> {
     }
 }
 
+fn count_cim_type(value: &Value, wanted: &str) -> usize {
+    match value {
+        Value::Object(map) => {
+            usize::from(map.get("type").and_then(Value::as_str) == Some(wanted))
+                + map.values().map(|child| count_cim_type(child, wanted)).sum::<usize>()
+        }
+        Value::Array(values) => values.iter().map(|child| count_cim_type(child, wanted)).sum(),
+        _ => 0,
+    }
+}
+
 fn native_geometry(item: &StyleItem) -> Option<&'static str> {
     match item.cim.get("type").and_then(Value::as_str) {
         Some("CIMPointSymbol") => Some("Point"),
@@ -286,8 +297,26 @@ pub fn import_style(source: &Path, output_file: &Path) -> Result<Value> {
     let items=read_items(source)?;
     let imported=items.iter().filter(|item| native_style_item(item).is_some()).count();
     let skipped=items.len().saturating_sub(imported);
+    let picture_fill_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMPictureFill")>0).count();
+    let picture_stroke_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMPictureStroke")>0).count();
+    let gradient_stroke_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMGradientStroke")>0).count();
+    let simplified_items=items.iter().filter(|item| {
+        ["CIMPictureFill","CIMPictureStroke","CIMGradientStroke","CIMGeometricEffectOffset","CIMPolarContinuousColorRamp"]
+            .iter().any(|kind| count_cim_type(&item.cim,kind)>0)
+    }).count();
     write_outputs(&items,output_file)?;
-    Ok(json!({"messages":[format!("Imported {imported} of {} ArcGIS style item(s).",items.len()),format!("RustGIS style library: {}",output_file.display()),format!("{skipped} unsupported item(s) skipped.")],"style_items":items.len(),"imported_items":imported,"skipped_items":skipped,"output_file":output_file.display().to_string()}))
+    let mut messages=vec![
+        format!("Converted {imported} of {} ArcGIS style item(s) to native RustGIS styles.",items.len()),
+        format!("RustGIS style library saved to: {}",output_file.display()),
+        format!("{skipped} unsupported item(s) skipped."),
+    ];
+    if simplified_items>0 {
+        messages.push(format!("{simplified_items} symbol(s) were simplified because RustGIS cannot represent all ArcGIS symbol layers and effects."));
+    }
+    if picture_fill_items>0 || picture_stroke_items>0 || gradient_stroke_items>0 {
+        messages.push(format!("Texture/effect details not preserved: picture fills in {picture_fill_items} symbol(s), picture strokes in {picture_stroke_items}, and gradient strokes in {gradient_stroke_items}."));
+    }
+    Ok(json!({"messages":messages,"style_items":items.len(),"imported_items":imported,"skipped_items":skipped,"simplified_items":simplified_items,"picture_fill_items":picture_fill_items,"picture_stroke_items":picture_stroke_items,"gradient_stroke_items":gradient_stroke_items,"output_file":output_file.display().to_string()}))
 }
 
 #[cfg(test)]
