@@ -3,8 +3,8 @@
 A standalone RustGIS process plugin for importing ArcGIS Pro style libraries into RustGIS's native style library format.
 
 ## Use
-1. Choose an ArcGIS Pro `.stylx` file.
-2. Choose a destination filename ending in `.rgisstyle`.
+1. Choose an ArcGIS Pro `.stylx` file with the source-file picker.
+2. Choose where to save the native RustGIS `.rgisstyle` file with Save As.
 3. Run **Import ArcGIS Style Library**. The result reports imported and skipped symbol counts.
 
 The source file is opened read-only. No QGIS installation, geodatabase tools, or companion export files are required.
