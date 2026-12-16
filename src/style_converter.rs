@@ -3,7 +3,7 @@
 use anyhow::{bail, Context, Result};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -293,8 +293,29 @@ fn native_style_item(item: &StyleItem) -> Option<Value> {
 }
 
 
-fn write_outputs(items: &[StyleItem], output_file: &Path) -> Result<()> {
-    let native: Vec<Value> = items.iter().filter_map(native_style_item).collect();
+fn make_unique_style_names(styles: &mut [Value]) -> usize {
+    let mut used=HashSet::new();
+    let mut renamed=0;
+    for style in styles {
+        let original=style.get("name").and_then(Value::as_str).unwrap_or("Style").to_string();
+        if used.insert(original.to_ascii_lowercase()) { continue; }
+        let geometry=style.get("geometry").and_then(Value::as_str).unwrap_or("Style");
+        let base=format!("{original} ({geometry})");
+        let mut candidate=base.clone();
+        let mut suffix=2;
+        while !used.insert(candidate.to_ascii_lowercase()) {
+            candidate=format!("{base} {suffix}");
+            suffix+=1;
+        }
+        style["name"]=Value::String(candidate);
+        renamed+=1;
+    }
+    renamed
+}
+
+fn write_outputs(items: &[StyleItem], output_file: &Path) -> Result<usize> {
+    let mut native: Vec<Value> = items.iter().filter_map(native_style_item).collect();
+    let renamed_duplicates=make_unique_style_names(&mut native);
     if native.is_empty() { bail!("No symbols in this library could be represented as RustGIS styles."); }
     if !output_file.extension().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case("rgisstyle")) {
         bail!("Choose an output filename ending in .rgisstyle.");
@@ -317,7 +338,7 @@ fn write_outputs(items: &[StyleItem], output_file: &Path) -> Result<()> {
         json!({"format":2,"requires":requires,"styles":native})
     };
     fs::write(output_file, serde_json::to_vec_pretty(&document)?)?;
-    Ok(())
+    Ok(renamed_duplicates)
 }
 
 
@@ -341,7 +362,7 @@ pub fn import_style(source: &Path, output_file: &Path) -> Result<Value> {
         ["CIMPictureFill","CIMPictureStroke","CIMGradientStroke","CIMGeometricEffectOffset","CIMPolarContinuousColorRamp"]
             .iter().any(|kind| count_cim_type(&item.cim,kind)>0)
     }).count();
-    write_outputs(&items,output_file)?;
+    let renamed_duplicates=write_outputs(&items,output_file)?;
     let mut messages=vec![
         format!("Converted {imported} of {} ArcGIS style item(s) to native RustGIS styles.",items.len()),
         format!("RustGIS style library saved to: {}",output_file.display()),
@@ -350,13 +371,16 @@ pub fn import_style(source: &Path, output_file: &Path) -> Result<Value> {
     if simplified_items>0 {
         messages.push(format!("{simplified_items} symbol(s) were simplified because RustGIS cannot represent all ArcGIS symbol layers and effects."));
     }
+    if renamed_duplicates>0 {
+        messages.push(format!("{renamed_duplicates} duplicate style name(s) were made unique with geometry suffixes so RustGIS will keep both symbols."));
+    }
     if picture_marker_items>0 {
         messages.push(format!("Embedded point marker images preserved in {picture_marker_items} symbol(s)."));
     }
     if picture_fill_items>0 || picture_stroke_items>0 || gradient_stroke_items>0 {
         messages.push(format!("Texture/effect details not preserved: picture fills in {picture_fill_items} symbol(s), picture strokes in {picture_stroke_items}, and gradient strokes in {gradient_stroke_items}."));
     }
-    Ok(json!({"messages":messages,"style_items":items.len(),"imported_items":imported,"skipped_items":skipped,"simplified_items":simplified_items,"picture_marker_items":picture_marker_items,"picture_fill_items":picture_fill_items,"picture_stroke_items":picture_stroke_items,"gradient_stroke_items":gradient_stroke_items,"output_file":output_file.display().to_string()}))
+    Ok(json!({"messages":messages,"style_items":items.len(),"imported_items":imported,"skipped_items":skipped,"simplified_items":simplified_items,"picture_marker_items":picture_marker_items,"renamed_duplicate_names":renamed_duplicates,"picture_fill_items":picture_fill_items,"picture_stroke_items":picture_stroke_items,"gradient_stroke_items":gradient_stroke_items,"output_file":output_file.display().to_string()}))
 }
 
 #[cfg(test)]
@@ -397,7 +421,7 @@ mod tests {
         db.execute("CREATE TABLE ITEMS (ITEM INTEGER, CLASS INTEGER, CATEGORY TEXT, NAME TEXT, TAGS TEXT, CONTENT TEXT)", []).unwrap();
         db.execute("INSERT INTO ITEMS (ITEM, CLASS, CATEGORY, NAME, TAGS, CONTENT) VALUES (1, 3, 'Test', 'Test marker', 'demo', ?1)",
             [r#"{"type":"CIMPointSymbol","image":"data:image/png;base64,\niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=\n","symbol":{"type":"CIMSymbolReference","symbol":{"type":"CIMPointSymbol","symbolLayers":[{"type":"CIMCharacterMarker"}]}}}"#.to_string() + "\0"]).unwrap();
-        db.execute("INSERT INTO ITEMS (ITEM, CLASS, CATEGORY, NAME, TAGS, CONTENT) VALUES (2, 5, 'Test', 'Textured polygon', 'demo', ?1)",
+        db.execute("INSERT INTO ITEMS (ITEM, CLASS, CATEGORY, NAME, TAGS, CONTENT) VALUES (2, 5, 'Test', 'Test marker', 'demo', ?1)",
             [r#"{"type":"CIMPolygonSymbol","symbolLayers":[{"type":"CIMPictureFill"}]}"#]).unwrap();
         drop(db);
 
@@ -412,6 +436,7 @@ mod tests {
         assert_eq!(result["simplified_items"], 1);
         assert_eq!(result["picture_fill_items"], 1);
         assert_eq!(result["picture_marker_items"], 1);
+        assert_eq!(result["renamed_duplicate_names"], 1);
         assert!(output.is_file());
         let native: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
         assert_eq!(native["format"], 2);
@@ -419,7 +444,7 @@ mod tests {
         assert_eq!(native["styles"][0]["name"], "Test marker");
         assert_eq!(native["styles"][0]["geometry"], "Point");
         assert_eq!(native["styles"][0]["renderer"]["Single"]["marker"]["Picture"], "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=");
-        assert_eq!(native["styles"][1]["name"], "Textured polygon");
+        assert_eq!(native["styles"][1]["name"], "Test marker (Polygon)");
         assert_eq!(native["styles"][1]["geometry"], "Polygon");
         assert!(result["messages"].as_array().unwrap().iter().any(|m| m.as_str().unwrap().contains("picture fills")));
 
