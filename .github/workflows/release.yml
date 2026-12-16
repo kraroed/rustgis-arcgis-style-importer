@@ -1,0 +1,55 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, platform: linux, binary: plugin }
+          - { os: macos-latest, platform: macos, binary: plugin }
+          - { os: windows-latest, platform: windows, binary: plugin.exe }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --all-targets
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: target/release/${{ matrix.binary }}
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Package plugins
+        run: |
+          mkdir -p dist
+          for p in linux macos windows; do
+            mkdir -p "pkg-$p/bin/$p"
+            cp plugin.json LICENSE "pkg-$p/"
+            if [ "$p" = windows ]; then b=plugin.exe; else b=plugin; fi
+            cp "artifacts/$p/$b" "pkg-$p/bin/$p/$b"
+            python - "$p" <<'PY'
+          import json,sys,pathlib
+          p=sys.argv[1]; f=pathlib.Path(f"pkg-{p}/plugin.json")
+          d=json.loads(f.read_text()); d["run"]={p:[f"bin/{p}/"+("plugin.exe" if p=="windows" else "plugin")]}
+          f.write_text(json.dumps(d,indent=2)+"\n")
+          PY
+            (cd "pkg-$p" && zip -qr "../dist/arcgis-style-importer-$p.rgplugin" .)
+          done
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.rgplugin
+          prerelease: true
