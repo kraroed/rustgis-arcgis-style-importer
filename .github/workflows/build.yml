@@ -32,3 +32,48 @@ jobs:
           name: ${{ matrix.platform }}
           path: stage/${{ matrix.binary }}
           if-no-files-found: error
+
+  package:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Package platform installers
+        run: |
+          python - <<'PY'
+          import json
+          import pathlib
+          import zipfile
+
+          root = pathlib.Path(".")
+          dist = root / "dist"
+          dist.mkdir(exist_ok=True)
+          for platform in ("linux", "macos", "windows"):
+              binary = "plugin.exe" if platform == "windows" else "plugin"
+              package = root / f"pkg-{platform}"
+              (package / "bin" / platform).mkdir(parents=True, exist_ok=True)
+              (package / "plugin.json").write_text(
+                  json.dumps({
+                      **json.loads((root / "plugin.json").read_text()),
+                      "run": {platform: [f"bin/{platform}/{binary}"]},
+                  }, indent=2) + "\\n",
+                  encoding="utf-8",
+              )
+              (package / "LICENSE").write_bytes((root / "LICENSE").read_bytes())
+              (package / "bin" / platform / binary).write_bytes(
+                  (root / "artifacts" / platform / binary).read_bytes()
+              )
+              target = dist / f"arcgis-style-importer-{platform}.rgplugin"
+              with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                  for file in package.rglob("*"):
+                      if file.is_file():
+                          archive.write(file, file.relative_to(package).as_posix())
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-packages
+          path: dist/*.rgplugin
+          if-no-files-found: error
