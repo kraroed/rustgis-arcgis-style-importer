@@ -284,7 +284,20 @@ fn write_outputs(items: &[StyleItem], output_file: &Path) -> Result<()> {
         bail!("Choose an output filename ending in .rgisstyle.");
     }
     if let Some(parent)=output_file.parent() { if !parent.as_os_str().is_empty() { fs::create_dir_all(parent)?; } }
-    fs::write(output_file, serde_json::to_vec_pretty(&native)?)?;
+    let has_picture_markers=native.iter().any(|style| style.pointer("/renderer/Single/marker/Picture").is_some());
+    let has_svg_markers=items.iter().any(|item| {
+        native_geometry(item)==Some("Point")
+            && find_image_data_url(&item.cim).is_some_and(|url| url.starts_with("data:image/svg+xml;"))
+    });
+    let mut requires=Vec::new();
+    if has_picture_markers { requires.push("picture-markers"); }
+    if has_svg_markers { requires.push("svg-markers"); }
+    let document=if requires.is_empty() {
+        Value::Array(native)
+    } else {
+        json!({"format":2,"requires":requires,"styles":native})
+    };
+    fs::write(output_file, serde_json::to_vec_pretty(&document)?)?;
     Ok(())
 }
 
@@ -368,11 +381,13 @@ mod tests {
         assert_eq!(result["picture_fill_items"], 1);
         assert!(output.is_file());
         let native: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
-        assert_eq!(native[0]["name"], "Test marker");
-        assert_eq!(native[0]["geometry"], "Point");
-        assert_eq!(native[0]["renderer"]["Single"]["marker"]["Picture"], "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=");
-        assert_eq!(native[1]["name"], "Textured polygon");
-        assert_eq!(native[1]["geometry"], "Polygon");
+        assert_eq!(native["format"], 2);
+        assert_eq!(native["requires"], json!(["picture-markers"]));
+        assert_eq!(native["styles"][0]["name"], "Test marker");
+        assert_eq!(native["styles"][0]["geometry"], "Point");
+        assert_eq!(native["styles"][0]["renderer"]["Single"]["marker"]["Picture"], "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=");
+        assert_eq!(native["styles"][1]["name"], "Textured polygon");
+        assert_eq!(native["styles"][1]["geometry"], "Polygon");
         assert!(result["messages"].as_array().unwrap().iter().any(|m| m.as_str().unwrap().contains("picture fills")));
 
     }
