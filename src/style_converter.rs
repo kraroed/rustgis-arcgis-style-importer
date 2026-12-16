@@ -3,6 +3,7 @@
 use anyhow::{bail, Context, Result};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
@@ -34,6 +35,16 @@ fn read_items(path: &Path) -> Result<Vec<StyleItem>> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let content_col = column(&columns, &["CONTENT", "CONTENTS", "ITEMCONTENT"])
         .ok_or_else(|| anyhow::anyhow!("The ITEMS table does not contain a recognized CIM content column."))?;
+    // In ArcGIS Pro styles, ITEMS.CLASS is normally an integer foreign key into CLASSES.
+    // Some variants store the class name directly, so both forms are accepted.
+    let class_names: HashMap<i64, String> = if let Some(classes_table)=table_names.iter().find(|n| n.eq_ignore_ascii_case("classes")) {
+        let sql=format!("SELECT ID, NAME FROM \"{}\"",classes_table.replace('"',"\"\""));
+        let mut query=db.prepare(&sql)?;
+        query.query_map([],|row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?)))?
+            .collect::<rusqlite::Result<HashMap<_,_>>>()?
+    } else {
+        HashMap::new()
+    };
     let name_col = column(&columns, &["NAME", "ITEMNAME"]).unwrap_or("NAME");
     let class_col = column(&columns, &["CLASS", "ITEMCLASS"]).unwrap_or("CLASS");
     let category_col = column(&columns, &["CATEGORY"]).unwrap_or("CATEGORY");
@@ -45,7 +56,12 @@ fn read_items(path: &Path) -> Result<Vec<StyleItem>> {
     let mut query = db.prepare(&sql).context("reading ArcGIS style items")?;
     let rows = query.query_map([], |row| {
         let name: Option<String> = row.get(0).ok();
-        let class: Option<String> = row.get(1).ok();
+        let class_value: rusqlite::types::Value = row.get(1)?;
+        let class: Option<String> = match class_value {
+            rusqlite::types::Value::Integer(id) => class_names.get(&id).cloned(),
+            rusqlite::types::Value::Text(name) => Some(name),
+            _ => None,
+        };
         let category: Option<String> = row.get(2).ok();
         let tags: Option<String> = row.get(3).ok();
         let raw: Option<String> = row.get(4).ok();
@@ -373,14 +389,20 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let source = temp.path().join("sample.stylx");
         let db = Connection::open(&source).unwrap();
-        db.execute("CREATE TABLE ITEMS (ITEM INTEGER, CLASS TEXT, CATEGORY TEXT, NAME TEXT, TAGS TEXT, CONTENT TEXT)", []).unwrap();
-        db.execute("INSERT INTO ITEMS (ITEM, CLASS, CATEGORY, NAME, TAGS, CONTENT) VALUES (1, 'Point Symbol', 'Test', 'Test marker', 'demo', ?1)",
+        db.execute("CREATE TABLE CLASSES (ID INTEGER PRIMARY KEY, NAME TEXT)", []).unwrap();
+        db.execute("INSERT INTO CLASSES (ID, NAME) VALUES (3, 'Point Symbol'), (5, 'Polygon Symbol')", []).unwrap();
+        db.execute("CREATE TABLE ITEMS (ITEM INTEGER, CLASS INTEGER, CATEGORY TEXT, NAME TEXT, TAGS TEXT, CONTENT TEXT)", []).unwrap();
+        db.execute("INSERT INTO ITEMS (ITEM, CLASS, CATEGORY, NAME, TAGS, CONTENT) VALUES (1, 3, 'Test', 'Test marker', 'demo', ?1)",
             [r#"{"type":"CIMPointSymbol","image":"data:image/png;base64,\niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=\n","symbol":{"type":"CIMSymbolReference","symbol":{"type":"CIMPointSymbol","symbolLayers":[{"type":"CIMCharacterMarker"}]}}}"#.to_string() + "\0"]).unwrap();
-        db.execute("INSERT INTO ITEMS (ITEM, CLASS, CATEGORY, NAME, TAGS, CONTENT) VALUES (2, 'Polygon Fill', 'Test', 'Textured polygon', 'demo', ?1)",
+        db.execute("INSERT INTO ITEMS (ITEM, CLASS, CATEGORY, NAME, TAGS, CONTENT) VALUES (2, 5, 'Test', 'Textured polygon', 'demo', ?1)",
             [r#"{"type":"CIMPolygonSymbol","symbolLayers":[{"type":"CIMPictureFill"}]}"#]).unwrap();
         drop(db);
 
         let output = temp.path().join("sample.rgisstyle");
+        let items=read_items(&source).unwrap();
+        let result = import_style(&source, &output).unwrap();
+        assert_eq!(items[0].class,"Point Symbol");
+        assert_eq!(items[1].class,"Polygon Symbol");
         let result = import_style(&source, &output).unwrap();
         assert_eq!(result["style_items"], 2);
         assert_eq!(result["imported_items"], 2);
