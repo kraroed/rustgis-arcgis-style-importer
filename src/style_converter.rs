@@ -204,9 +204,8 @@ fn native_geometry(item: &StyleItem) -> Option<&'static str> {
     }
 }
 
-/// Build a real RustGIS StyleItem (the same shape RustGIS writes to .rgisstyle).
-/// Complex CIM layers are approximated by one native symbol; the companion source file
-/// keeps the complete original CIM and all embedded artwork for later refinement.
+/// Build a native RustGIS StyleItem in the JSON shape used by .rgisstyle libraries.
+/// Complex CIM symbol layers are simplified to one native symbol; unsupported items are skipped.
 fn native_style_item(item: &StyleItem) -> Option<Value> {
     let geometry = native_geometry(item)?;
     let rgb = find_rgb(&item.cim).unwrap_or([128, 128, 128]);
