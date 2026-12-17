@@ -208,6 +208,15 @@ fn find_image_data_url(value: &Value) -> Option<&str> {
     }
 }
 
+/// Extract a data URL's base64 payload. ArcGIS Pro wraps long CIM image payloads
+/// across lines; RustGIS expects compact base64, so remove all ASCII whitespace.
+fn image_base64(url: &str) -> Option<String> {
+    let (_, data) = url.split_once(',')?;
+    let base64: String = data.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    if base64.is_empty() || base64.len() > 2 * 1024 * 1024 { return None; }
+    Some(base64)
+}
+
 fn count_cim_type(value: &Value, wanted: &str) -> usize {
     match value {
         Value::Object(map) => {
@@ -250,8 +259,7 @@ fn native_style_item(item: &StyleItem) -> Option<Value> {
 
     let marker = if geometry == "Point" {
         find_image_data_url(&item.cim)
-            .and_then(|url| url.split_once(',').map(|(_, data)| data.trim()))
-            .filter(|base64| !base64.is_empty() && base64.len() <= 2 * 1024 * 1024)
+            .and_then(image_base64)
             .map(|base64| json!({"Picture": base64}))
             .unwrap_or_else(|| json!("Circle"))
     } else {
@@ -358,8 +366,7 @@ pub fn import_style(source: &Path, output_file: &Path) -> Result<Value> {
     let gradient_stroke_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMGradientStroke")>0).count();
     let picture_marker_items=items.iter().filter(|item| {
         native_geometry(item)==Some("Point") && find_image_data_url(&item.cim)
-            .and_then(|url| url.split_once(',').map(|(_,data)| data.trim()))
-            .is_some_and(|data| !data.is_empty() && data.len()<=2*1024*1024)
+            .and_then(image_base64).is_some()
     }).count();
     let simplified_items=items.iter().filter(|item| {
         ["CIMPictureFill","CIMPictureStroke","CIMGradientStroke","CIMGeometricEffectOffset","CIMPolarContinuousColorRamp"]
@@ -423,7 +430,7 @@ mod tests {
         db.execute("INSERT INTO CLASSES (ID, NAME) VALUES (3, 'Point Symbol'), (5, 'Polygon Symbol')", []).unwrap();
         db.execute("CREATE TABLE ITEMS (ITEM INTEGER, CLASS INTEGER, CATEGORY TEXT, NAME TEXT, TAGS TEXT, CONTENT TEXT)", []).unwrap();
         db.execute("INSERT INTO ITEMS (ITEM, CLASS, CATEGORY, NAME, TAGS, CONTENT) VALUES (1, 3, 'Test', 'Test marker', 'demo', ?1)",
-            [r#"{"type":"CIMPointSymbol","image":"data:image/png;base64,\niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=\n","symbol":{"type":"CIMSymbolReference","symbol":{"type":"CIMPointSymbol","symbolLayers":[{"type":"CIMCharacterMarker"}]}}}"#.to_string() + "\0"]).unwrap();
+            [r#"{"type":"CIMPointSymbol","image":"data:image/png;base64,\niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1H\nwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=\n","symbol":{"type":"CIMSymbolReference","symbol":{"type":"CIMPointSymbol","symbolLayers":[{"type":"CIMCharacterMarker"}]}}}"#.to_string() + "\0"]).unwrap();
         db.execute("INSERT INTO ITEMS (ITEM, CLASS, CATEGORY, NAME, TAGS, CONTENT) VALUES (2, 5, 'Test', 'Test marker', 'demo', ?1)",
             [r#"{"type":"CIMPolygonSymbol","symbolLayers":[{"type":"CIMPictureFill"}]}"#]).unwrap();
         drop(db);
@@ -446,7 +453,7 @@ mod tests {
         assert_eq!(native["requires"], json!(["picture-markers"]));
         assert_eq!(native["styles"][0]["name"], "Test marker");
         assert_eq!(native["styles"][0]["geometry"], "Point");
-        assert_eq!(native["styles"][0]["renderer"]["Single"]["marker"]["Picture"], "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=");
+        assert_eq!(native["styles"][0]["renderer"]["Single"]["marker"]["Picture"], "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HnwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=");
         assert_eq!(native["styles"][1]["name"], "Test marker (Polygon)");
         assert_eq!(native["styles"][1]["geometry"], "Polygon");
         assert!(result["messages"].as_array().unwrap().iter().any(|m| m.as_str().unwrap().contains("picture fills")));
