@@ -493,7 +493,7 @@ pub fn import_style(source: &Path, output_file: &Path) -> Result<Value> {
     let picture_fill_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMPictureFill")>0).count();
     let picture_stroke_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMPictureStroke")>0).count();
     let picture_fill_preserved_items=items.iter().filter(|item| native_geometry(item)==Some("Polygon") && !native_picture_fill_layers(&item.cim).is_empty()).count();
-    let picture_stroke_preserved_items=items.iter().filter(|item| native_geometry(item)!=Some("Point") && !native_picture_strokes(&item.cim).is_empty()).count();
+    let picture_stroke_preserved_items=items.iter().filter(|item| native_geometry(item).is_some_and(|geometry| geometry != "Point") && !native_picture_strokes(&item.cim).is_empty()).count();
     let gradient_stroke_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMGradientStroke")>0).count();
     let picture_marker_items=items.iter().filter(|item| {
         native_geometry(item)==Some("Point") && find_image_data_url(&item.cim)
@@ -569,7 +569,7 @@ mod tests {
         let url = format!("data:image/png;base64,{data}");
         let picture_layer = |kind: &str, height: f64| json!({
             "type": kind,
-            "url": url,
+            "url": url.clone(),
             "height": height,
             "tintColor": {"type":"CIMRGBColor","values":[0,168,132,100]}
         });
