@@ -239,7 +239,7 @@ fn find_picture_marker_layer(value: &Value) -> Option<&Value> {
 /// apply ArcGIS CIM tintColor at render time.
 fn tinted_picture_base64(layer: &Value) -> Option<String> {
     use base64::Engine;
-    use image::{ImageFormat, Rgba};
+    use image::ImageFormat;
     use std::io::Cursor;
 
     let url = layer.get("url")?.as_str()?;
@@ -519,10 +519,10 @@ pub fn import_style(source: &Path, output_file: &Path) -> Result<Value> {
         messages.push(format!("Embedded point marker images preserved in {picture_marker_items} symbol(s)."));
     }
     if picture_fill_items>0 {
-        messages.push(format!("Picture fills converted to repeated image-pattern markers in {picture_fill_preserved_items} of {picture_fill_items} symbol(s); continuous texture placement is approximated."));
+        messages.push(format!("Embedded picture fills were converted to repeated image-pattern markers in {picture_fill_preserved_items} of {picture_fill_items} symbol(s); continuous texture placement is approximated."));
     }
     if picture_stroke_items>0 {
-        messages.push(format!("Picture strokes converted to image markers along line and polygon outlines in {picture_stroke_preserved_items} of {picture_stroke_items} symbol(s)."));
+        messages.push(format!("Embedded picture strokes were converted to image markers along line and polygon outlines in {picture_stroke_preserved_items} of {picture_stroke_items} symbol(s)."));
     }
     if gradient_stroke_items>0 {
         messages.push(format!("Gradient strokes in {gradient_stroke_items} symbol(s) are not yet reproduced."));
