@@ -398,7 +398,7 @@ fn native_style_item(item: &StyleItem) -> Option<Value> {
         _ => (color, [outline[0], outline[1], outline[2], 255], width.max(0.2), size),
     };
     let fill_layers = if geometry == "Polygon" { native_picture_fill_layers(&item.cim) } else { Vec::new() };
-    let line_strokes = if geometry != "Point" { native_picture_strokes(&item.cim) } else { Vec::new() };
+    let line_strokes = if geometry == "Polyline" { native_picture_strokes(&item.cim) } else { Vec::new() };
 
     Some(json!({
         "name": item.name,
@@ -493,7 +493,8 @@ pub fn import_style(source: &Path, output_file: &Path) -> Result<Value> {
     let picture_fill_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMPictureFill")>0).count();
     let picture_stroke_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMPictureStroke")>0).count();
     let picture_fill_preserved_items=items.iter().filter(|item| native_geometry(item)==Some("Polygon") && !native_picture_fill_layers(&item.cim).is_empty()).count();
-    let picture_stroke_preserved_items=items.iter().filter(|item| native_geometry(item).is_some_and(|geometry| geometry != "Point") && !native_picture_strokes(&item.cim).is_empty()).count();
+    let picture_stroke_preserved_items=items.iter().filter(|item| native_geometry(item)==Some("Polyline") && !native_picture_strokes(&item.cim).is_empty()).count();
+    let polygon_picture_stroke_items=items.iter().filter(|item| native_geometry(item)==Some("Polygon") && count_cim_type(&item.cim,"CIMPictureStroke")>0).count();
     let gradient_stroke_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMGradientStroke")>0).count();
     let picture_marker_items=items.iter().filter(|item| {
         native_geometry(item)==Some("Point") && find_image_data_url(&item.cim)
@@ -522,12 +523,15 @@ pub fn import_style(source: &Path, output_file: &Path) -> Result<Value> {
         messages.push(format!("Embedded picture fills were converted to repeated image-pattern markers in {picture_fill_preserved_items} of {picture_fill_items} symbol(s); continuous texture placement is approximated."));
     }
     if picture_stroke_items>0 {
-        messages.push(format!("Embedded picture strokes were converted to image markers along line and polygon outlines in {picture_stroke_preserved_items} of {picture_stroke_items} symbol(s)."));
+        messages.push(format!("Embedded line picture strokes were converted to image markers in {picture_stroke_preserved_items} symbol(s)."));
+    }
+    if polygon_picture_stroke_items>0 {
+        messages.push(format!("Polygon picture outlines in {polygon_picture_stroke_items} symbol(s) are not yet reproduced; RustGIS does not currently draw image-marker strokes along polygon boundaries."));
     }
     if gradient_stroke_items>0 {
         messages.push(format!("Gradient strokes in {gradient_stroke_items} symbol(s) are not yet reproduced."));
     }
-    Ok(json!({"messages":messages,"style_items":items.len(),"imported_items":imported,"skipped_items":skipped,"simplified_items":simplified_items,"picture_marker_items":picture_marker_items,"renamed_duplicate_names":renamed_duplicates,"picture_fill_items":picture_fill_items,"picture_stroke_items":picture_stroke_items,"picture_fill_preserved_items":picture_fill_preserved_items,"picture_stroke_preserved_items":picture_stroke_preserved_items,"gradient_stroke_items":gradient_stroke_items,"output_file":output_file.display().to_string()}))
+    Ok(json!({"messages":messages,"style_items":items.len(),"imported_items":imported,"skipped_items":skipped,"simplified_items":simplified_items,"picture_marker_items":picture_marker_items,"renamed_duplicate_names":renamed_duplicates,"picture_fill_items":picture_fill_items,"picture_stroke_items":picture_stroke_items,"picture_fill_preserved_items":picture_fill_preserved_items,"picture_stroke_preserved_items":picture_stroke_preserved_items,"polygon_picture_stroke_items":polygon_picture_stroke_items,"gradient_stroke_items":gradient_stroke_items,"output_file":output_file.display().to_string()}))
 }
 
 #[cfg(test)]
@@ -573,26 +577,33 @@ mod tests {
             "height": height,
             "tintColor": {"type":"CIMRGBColor","values":[0,168,132,100]}
         });
-        let item = StyleItem {
+        let polygon = StyleItem {
             name: "Watercolor polygon".into(),
             class: String::new(),
             category: String::new(),
             tags: String::new(),
             cim: json!({
                 "type":"CIMPolygonSymbol",
-                "symbolLayers":[
-                    picture_layer("CIMPictureFill", 9.0),
-                    picture_layer("CIMPictureStroke", 6.0)
-                ]
+                "symbolLayers":[picture_layer("CIMPictureFill", 9.0)]
             }),
         };
+        let line = StyleItem {
+            name: "Watercolor line".into(),
+            cim: json!({
+                "type":"CIMLineSymbol",
+                "symbolLayers":[picture_layer("CIMPictureStroke", 6.0)]
+            }),
+            ..polygon.clone()
+        };
 
-        let native = native_style_item(&item).unwrap();
-        assert_eq!(native["fill_layers"].as_array().unwrap().len(), 1);
-        assert_eq!(native["line_strokes"].as_array().unwrap().len(), 1);
-        assert_eq!(native["fill_layers"][0]["pattern"]["kind"], "dots");
-        assert!(native["fill_layers"][0]["pattern"]["marker"]["Picture"].as_str().is_some());
-        assert!(native["line_strokes"][0]["markers"]["mark"]["marker"]["Picture"].as_str().is_some());
+        let native_polygon = native_style_item(&polygon).unwrap();
+        let native_line = native_style_item(&line).unwrap();
+        assert_eq!(native_polygon["fill_layers"].as_array().unwrap().len(), 1);
+        assert!(native_polygon["line_strokes"].as_array().unwrap().is_empty());
+        assert_eq!(native_line["line_strokes"].as_array().unwrap().len(), 1);
+        assert_eq!(native_polygon["fill_layers"][0]["pattern"]["kind"], "dots");
+        assert!(native_polygon["fill_layers"][0]["pattern"]["marker"]["Picture"].as_str().is_some());
+        assert!(native_line["line_strokes"][0]["markers"]["mark"]["marker"]["Picture"].as_str().is_some());
     }
 
     #[test]
