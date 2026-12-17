@@ -492,6 +492,8 @@ pub fn import_style(source: &Path, output_file: &Path) -> Result<Value> {
     let skipped=items.len().saturating_sub(imported);
     let picture_fill_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMPictureFill")>0).count();
     let picture_stroke_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMPictureStroke")>0).count();
+    let picture_fill_preserved_items=items.iter().filter(|item| native_geometry(item)==Some("Polygon") && !native_picture_fill_layers(&item.cim).is_empty()).count();
+    let picture_stroke_preserved_items=items.iter().filter(|item| native_geometry(item)!=Some("Point") && !native_picture_strokes(&item.cim).is_empty()).count();
     let gradient_stroke_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMGradientStroke")>0).count();
     let picture_marker_items=items.iter().filter(|item| {
         native_geometry(item)==Some("Point") && find_image_data_url(&item.cim)
@@ -516,10 +518,16 @@ pub fn import_style(source: &Path, output_file: &Path) -> Result<Value> {
     if picture_marker_items>0 {
         messages.push(format!("Embedded point marker images preserved in {picture_marker_items} symbol(s)."));
     }
-    if picture_fill_items>0 || picture_stroke_items>0 || gradient_stroke_items>0 {
-        messages.push(format!("Texture/effect details not preserved: picture fills in {picture_fill_items} symbol(s), picture strokes in {picture_stroke_items}, and gradient strokes in {gradient_stroke_items}."));
+    if picture_fill_items>0 {
+        messages.push(format!("Picture fills converted to repeated image-pattern markers in {picture_fill_preserved_items} of {picture_fill_items} symbol(s); continuous texture placement is approximated."));
     }
-    Ok(json!({"messages":messages,"style_items":items.len(),"imported_items":imported,"skipped_items":skipped,"simplified_items":simplified_items,"picture_marker_items":picture_marker_items,"renamed_duplicate_names":renamed_duplicates,"picture_fill_items":picture_fill_items,"picture_stroke_items":picture_stroke_items,"gradient_stroke_items":gradient_stroke_items,"output_file":output_file.display().to_string()}))
+    if picture_stroke_items>0 {
+        messages.push(format!("Picture strokes converted to image markers along line and polygon outlines in {picture_stroke_preserved_items} of {picture_stroke_items} symbol(s)."));
+    }
+    if gradient_stroke_items>0 {
+        messages.push(format!("Gradient strokes in {gradient_stroke_items} symbol(s) are not yet reproduced."));
+    }
+    Ok(json!({"messages":messages,"style_items":items.len(),"imported_items":imported,"skipped_items":skipped,"simplified_items":simplified_items,"picture_marker_items":picture_marker_items,"renamed_duplicate_names":renamed_duplicates,"picture_fill_items":picture_fill_items,"picture_stroke_items":picture_stroke_items,"picture_fill_preserved_items":picture_fill_preserved_items,"picture_stroke_preserved_items":picture_stroke_preserved_items,"gradient_stroke_items":gradient_stroke_items,"output_file":output_file.display().to_string()}))
 }
 
 #[cfg(test)]
