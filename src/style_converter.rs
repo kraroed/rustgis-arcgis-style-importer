@@ -217,6 +217,54 @@ fn image_base64(url: &str) -> Option<String> {
     Some(base64)
 }
 
+/// Find the CIM picture-marker layer so its tintColor can be applied to the
+/// embedded image. Watercolor's marker PNGs are white alpha masks; retaining
+/// the PNG without this tint leaves the marker shape visible but uncolored.
+fn find_picture_marker_layer(value: &Value) -> Option<&Value> {
+    match value {
+        Value::Object(map) => {
+            if map.get("type").and_then(Value::as_str) == Some("CIMPictureMarker")
+                && map.get("url").and_then(Value::as_str).is_some_and(|s| s.starts_with("data:image/")) {
+                return Some(value);
+            }
+            map.values().find_map(find_picture_marker_layer)
+        }
+        Value::Array(values) => values.iter().find_map(find_picture_marker_layer),
+        _ => None,
+    }
+}
+
+/// Bake CIMPictureMarker.tintColor into a white/greyscale PNG alpha mask.
+/// RustGIS's Picture marker renderer draws the image as supplied and does not
+/// apply ArcGIS CIM tintColor at render time.
+fn tinted_picture_base64(layer: &Value) -> Option<String> {
+    use base64::Engine;
+    use image::{ImageFormat, Rgba};
+    use std::io::Cursor;
+
+    let url = layer.get("url")?.as_str()?;
+    let encoded = image_base64(url)?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).ok()?;
+    let tint = layer.pointer("/tintColor/values")?.as_array()?;
+    if tint.len() < 4 { return None; }
+    let red = tint[0].as_f64()?.round().clamp(0.0, 255.0) as u8;
+    let green = tint[1].as_f64()?.round().clamp(0.0, 255.0) as u8;
+    let blue = tint[2].as_f64()?.round().clamp(0.0, 255.0) as u8;
+    let alpha = (tint[3].as_f64()?.clamp(0.0, 100.0) * 2.55).round() as u8;
+
+    let mut image = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    for pixel in image.pixels_mut() {
+        pixel.0[0] = ((pixel.0[0] as u16 * red as u16) / 255) as u8;
+        pixel.0[1] = ((pixel.0[1] as u16 * green as u16) / 255) as u8;
+        pixel.0[2] = ((pixel.0[2] as u16 * blue as u16) / 255) as u8;
+        pixel.0[3] = ((pixel.0[3] as u16 * alpha as u16) / 255) as u8;
+    }
+
+    let mut output = Cursor::new(Vec::new());
+    image.write_to(&mut output, ImageFormat::Png).ok()?;
+    Some(base64::engine::general_purpose::STANDARD.encode(output.into_inner()))
+}
+
 fn count_cim_type(value: &Value, wanted: &str) -> usize {
     match value {
         Value::Object(map) => {
@@ -258,8 +306,9 @@ fn native_style_item(item: &StyleItem) -> Option<Value> {
     let size = find_number(&item.cim, &["size"]).unwrap_or(7.0).clamp(0.0, 80.0);
 
     let marker = if geometry == "Point" {
-        find_image_data_url(&item.cim)
-            .and_then(image_base64)
+        find_picture_marker_layer(&item.cim)
+            .and_then(tinted_picture_base64)
+            .or_else(|| find_image_data_url(&item.cim).and_then(image_base64))
             .map(|base64| json!({"Picture": base64}))
             .unwrap_or_else(|| json!("Circle"))
     } else {
@@ -396,6 +445,28 @@ pub fn import_style(source: &Path, output_file: &Path) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn applies_cim_picture_marker_tint_to_white_alpha_mask() {
+        use base64::Engine;
+        use image::{ImageFormat, RgbaImage};
+        use std::io::Cursor;
+
+        let mut source = RgbaImage::new(1, 1);
+        source.put_pixel(0, 0, image::Rgba([255, 255, 255, 200]));
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(source).write_to(&mut png, ImageFormat::Png).unwrap();
+        let data = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+        let layer = json!({
+            "type":"CIMPictureMarker",
+            "url":format!("data:image/png;base64,{data}"),
+            "tintColor":{"type":"CIMRGBColor","values":[0,168,132,100]}
+        });
+        let tinted = tinted_picture_base64(&layer).unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD.decode(tinted).unwrap();
+        let pixel = image::load_from_memory(&bytes).unwrap().to_rgba8().get_pixel(0,0).0;
+        assert_eq!(pixel, [0,168,132,200]);
+    }
+
     #[test]
     fn counts_nested_cim_symbol_layers() {
         let cim=json!({"type":"CIMPolygonSymbol","symbolLayers":[
