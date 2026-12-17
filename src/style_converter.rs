@@ -556,6 +556,46 @@ mod tests {
     }
 
     #[test]
+    fn converts_picture_fills_and_strokes_to_native_image_markers() {
+        use base64::Engine;
+        use image::{ImageFormat, RgbaImage};
+        use std::io::Cursor;
+
+        let mut source = RgbaImage::new(1, 1);
+        source.put_pixel(0, 0, image::Rgba([255, 255, 255, 255]));
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(source).write_to(&mut png, ImageFormat::Png).unwrap();
+        let data = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+        let url = format!("data:image/png;base64,{data}");
+        let picture_layer = |kind: &str, height: f64| json!({
+            "type": kind,
+            "url": url,
+            "height": height,
+            "tintColor": {"type":"CIMRGBColor","values":[0,168,132,100]}
+        });
+        let item = StyleItem {
+            name: "Watercolor polygon".into(),
+            class: String::new(),
+            category: String::new(),
+            tags: String::new(),
+            cim: json!({
+                "type":"CIMPolygonSymbol",
+                "symbolLayers":[
+                    picture_layer("CIMPictureFill", 9.0),
+                    picture_layer("CIMPictureStroke", 6.0)
+                ]
+            }),
+        };
+
+        let native = native_style_item(&item).unwrap();
+        assert_eq!(native["fill_layers"].as_array().unwrap().len(), 1);
+        assert_eq!(native["line_strokes"].as_array().unwrap().len(), 1);
+        assert_eq!(native["fill_layers"][0]["pattern"]["kind"], "dots");
+        assert!(native["fill_layers"][0]["pattern"]["marker"]["Picture"].as_str().is_some());
+        assert!(native["line_strokes"][0]["markers"]["mark"]["marker"]["Picture"].as_str().is_some());
+    }
+
+    #[test]
     fn counts_nested_cim_symbol_layers() {
         let cim=json!({"type":"CIMPolygonSymbol","symbolLayers":[
             {"type":"CIMPictureFill"},
