@@ -265,6 +265,80 @@ fn tinted_picture_base64(layer: &Value) -> Option<String> {
     Some(base64::engine::general_purpose::STANDARD.encode(output.into_inner()))
 }
 
+/// Collect every symbol layer of a CIM type, in its symbol-layer order.
+fn find_cim_layers<'a>(value: &'a Value, wanted: &str, found: &mut Vec<&'a Value>) {
+    match value {
+        Value::Object(map) => {
+            if map.get("type").and_then(Value::as_str) == Some(wanted) {
+                found.push(value);
+            }
+            for child in map.values() {
+                find_cim_layers(child, wanted, found);
+            }
+        }
+        Value::Array(values) => {
+            for child in values {
+                find_cim_layers(child, wanted, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Read an embedded picture layer and apply its CIM tint when one is supplied.
+fn picture_layer_base64(layer: &Value) -> Option<String> {
+    tinted_picture_base64(layer).or_else(|| layer.get("url").and_then(Value::as_str).and_then(image_base64))
+}
+
+/// Represent CIM picture fills with RustGIS's repeated picture-marker dot fill.
+/// This is a deliberate approximation: RustGIS currently has no continuous image-texture fill.
+fn native_picture_fill_layers(cim: &Value) -> Vec<Value> {
+    let mut found = Vec::new();
+    find_cim_layers(cim, "CIMPictureFill", &mut found);
+    found
+        .into_iter()
+        .filter_map(|layer| {
+            let base64 = picture_layer_base64(layer)?;
+            let size = find_number(layer, &["height", "size", "width"]).unwrap_or(6.0).clamp(1.0, 80.0);
+            let spacing_x = find_number(layer, &["separationX", "spacingX", "separation"]).unwrap_or(size * 1.5).clamp(1.0, 200.0);
+            let spacing_y = find_number(layer, &["separationY", "spacingY", "separation"]).unwrap_or(size * 1.5).clamp(1.0, 200.0);
+            Some(json!({
+                "pattern": {
+                    "kind": "dots",
+                    "marker": {"Picture": base64},
+                    "size": size,
+                    "spacing": [spacing_x, spacing_y]
+                }
+            }))
+        })
+        .collect()
+}
+
+/// Represent CIM picture strokes as picture markers repeated along a RustGIS line stroke.
+fn native_picture_strokes(cim: &Value) -> Vec<Value> {
+    let mut found = Vec::new();
+    find_cim_layers(cim, "CIMPictureStroke", &mut found);
+    found
+        .into_iter()
+        .filter_map(|layer| {
+            let base64 = picture_layer_base64(layer)?;
+            let size = find_number(layer, &["height", "size", "width"]).unwrap_or(8.0).clamp(1.0, 80.0);
+            let interval = find_number(layer, &["interval", "separation", "spacing", "width"]).unwrap_or(size).clamp(1.0, 500.0);
+            let rotate = layer.get("rotateWithLine").and_then(Value::as_bool).unwrap_or(true);
+            let angle = find_number(layer, &["rotation", "angle"]).unwrap_or(0.0).clamp(-360.0, 360.0);
+            Some(json!({
+                "markers": {
+                    "mark": {"marker": {"Picture": base64}},
+                    "size": size,
+                    "interval": interval,
+                    "rotate": rotate,
+                    "angle": angle
+                }
+            }))
+        })
+        .collect()
+}
+
 fn count_cim_type(value: &Value, wanted: &str) -> usize {
     match value {
         Value::Object(map) => {
@@ -292,7 +366,8 @@ fn native_geometry(item: &StyleItem) -> Option<&'static str> {
 }
 
 /// Build a native RustGIS StyleItem in the JSON shape used by .rgisstyle libraries.
-/// Complex CIM symbol layers are simplified to one native symbol; unsupported items are skipped.
+/// Point pictures stay native markers; picture fills/strokes become repeated picture markers.
+/// Continuous ArcGIS textures and gradient effects remain approximations.
 fn native_style_item(item: &StyleItem) -> Option<Value> {
     let geometry = native_geometry(item)?;
     let rgb = find_rgb(&item.cim).unwrap_or([128, 128, 128]);
@@ -322,6 +397,8 @@ fn native_style_item(item: &StyleItem) -> Option<Value> {
         "Polygon" => (color, [outline[0], outline[1], outline[2], 255], width, 0.0),
         _ => (color, [outline[0], outline[1], outline[2], 255], width.max(0.2), size),
     };
+    let fill_layers = if geometry == "Polygon" { native_picture_fill_layers(&item.cim) } else { Vec::new() };
+    let line_strokes = if geometry != "Point" { native_picture_strokes(&item.cim) } else { Vec::new() };
 
     Some(json!({
         "name": item.name,
@@ -335,6 +412,10 @@ fn native_style_item(item: &StyleItem) -> Option<Value> {
                 "marker": marker
             }
         },
+        "fill_layers": fill_layers,
+        "line_strokes": line_strokes,
+        "stroke_levels": false,
+        "fill_outline_level": null,
         "labels": {
             "enabled": false,
             "field": "",
@@ -351,7 +432,6 @@ fn native_style_item(item: &StyleItem) -> Option<Value> {
         "transparency": 0.0
     }))
 }
-
 
 fn make_unique_style_names(styles: &mut [Value]) -> usize {
     let mut used=HashSet::new();
