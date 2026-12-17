@@ -430,7 +430,7 @@ mod tests {
         db.execute("INSERT INTO CLASSES (ID, NAME) VALUES (3, 'Point Symbol'), (5, 'Polygon Symbol')", []).unwrap();
         db.execute("CREATE TABLE ITEMS (ITEM INTEGER, CLASS INTEGER, CATEGORY TEXT, NAME TEXT, TAGS TEXT, CONTENT TEXT)", []).unwrap();
         db.execute("INSERT INTO ITEMS (ITEM, CLASS, CATEGORY, NAME, TAGS, CONTENT) VALUES (1, 3, 'Test', 'Test marker', 'demo', ?1)",
-            [r#"{"type":"CIMPointSymbol","image":"data:image/png;base64,\niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1H\nwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=\n","symbol":{"type":"CIMSymbolReference","symbol":{"type":"CIMPointSymbol","symbolLayers":[{"type":"CIMCharacterMarker"}]}}}"#.to_string() + "\0"]).unwrap();
+            [r#"{"type":"CIMPointSymbol","image":"data:image/png;base64,\niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HA\nwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=\n","symbol":{"type":"CIMSymbolReference","symbol":{"type":"CIMPointSymbol","symbolLayers":[{"type":"CIMCharacterMarker"}]}}}"#.to_string() + "\0"]).unwrap();
         db.execute("INSERT INTO ITEMS (ITEM, CLASS, CATEGORY, NAME, TAGS, CONTENT) VALUES (2, 5, 'Test', 'Test marker', 'demo', ?1)",
             [r#"{"type":"CIMPolygonSymbol","symbolLayers":[{"type":"CIMPictureFill"}]}"#]).unwrap();
         drop(db);
@@ -453,7 +453,7 @@ mod tests {
         assert_eq!(native["requires"], json!(["picture-markers"]));
         assert_eq!(native["styles"][0]["name"], "Test marker");
         assert_eq!(native["styles"][0]["geometry"], "Point");
-        assert_eq!(native["styles"][0]["renderer"]["Single"]["marker"]["Picture"], "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HnwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=");
+        assert_eq!(native["styles"][0]["renderer"]["Single"]["marker"]["Picture"], "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=");
         assert_eq!(native["styles"][1]["name"], "Test marker (Polygon)");
         assert_eq!(native["styles"][1]["geometry"], "Polygon");
         assert!(result["messages"].as_array().unwrap().iter().any(|m| m.as_str().unwrap().contains("picture fills")));
