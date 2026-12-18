@@ -398,7 +398,7 @@ fn native_style_item(item: &StyleItem) -> Option<Value> {
         _ => (color, [outline[0], outline[1], outline[2], 255], width.max(0.2), size),
     };
     let fill_layers = if geometry == "Polygon" { native_picture_fill_layers(&item.cim) } else { Vec::new() };
-    let line_strokes = if geometry == "Polyline" { native_picture_strokes(&item.cim) } else { Vec::new() };
+    let line_strokes = if geometry == "Polyline" || geometry == "Polygon" { native_picture_strokes(&item.cim) } else { Vec::new() };
 
     Some(json!({
         "name": item.name,
@@ -461,15 +461,37 @@ fn write_outputs(items: &[StyleItem], output_file: &Path) -> Result<usize> {
         bail!("Choose an output filename ending in .rgisstyle.");
     }
     if let Some(parent)=output_file.parent() { if !parent.as_os_str().is_empty() { fs::create_dir_all(parent)?; } }
-    let has_picture_markers=native.iter().any(|style| style.pointer("/renderer/Single/marker/Picture").is_some());
+    let has_style_symbol_layers=native.iter().any(|style| {
+        style["fill_layers"].as_array().is_some_and(|layers| !layers.is_empty())
+            || style["line_strokes"].as_array().is_some_and(|strokes| !strokes.is_empty())
+            || style["stroke_levels"].as_bool().unwrap_or(false)
+            || !style["fill_outline_level"].is_null()
+    });
+    let has_picture_markers=native.iter().any(|style| {
+        style.pointer("/renderer/Single/marker/Picture").is_some()
+            || style["fill_layers"].as_array().is_some_and(|layers| !layers.is_empty())
+            || style["line_strokes"].as_array().is_some_and(|strokes| !strokes.is_empty())
+    });
     let has_svg_markers=items.iter().any(|item| {
-        native_geometry(item)==Some("Point")
-            && find_image_data_url(&item.cim).is_some_and(|url| {
-                url.starts_with("data:image/svg+xml;")
-                    && url.split_once(',').is_some_and(|(_,data)| data.trim().len()<=2*1024*1024)
-            })
+        let mut picture_layers=Vec::new();
+        match native_geometry(item) {
+            Some("Point") => {
+                if let Some(layer)=find_picture_marker_layer(&item.cim) { picture_layers.push(layer); }
+            }
+            Some("Polygon") => {
+                find_cim_layers(&item.cim,"CIMPictureFill",&mut picture_layers);
+                find_cim_layers(&item.cim,"CIMPictureStroke",&mut picture_layers);
+            }
+            Some("Polyline") => find_cim_layers(&item.cim,"CIMPictureStroke",&mut picture_layers),
+            _ => {}
+        }
+        picture_layers.iter().any(|layer| find_image_data_url(layer).is_some_and(|url| {
+            url.starts_with("data:image/svg+xml;")
+                && url.split_once(',').is_some_and(|(_,data)| data.trim().len()<=2*1024*1024)
+        }))
     });
     let mut requires=Vec::new();
+    if has_style_symbol_layers { requires.push("style-symbol-layers"); }
     if has_picture_markers { requires.push("picture-markers"); }
     if has_svg_markers { requires.push("svg-markers"); }
     let document=if requires.is_empty() {
@@ -493,8 +515,9 @@ pub fn import_style(source: &Path, output_file: &Path) -> Result<Value> {
     let picture_fill_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMPictureFill")>0).count();
     let picture_stroke_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMPictureStroke")>0).count();
     let picture_fill_preserved_items=items.iter().filter(|item| native_geometry(item)==Some("Polygon") && !native_picture_fill_layers(&item.cim).is_empty()).count();
-    let picture_stroke_preserved_items=items.iter().filter(|item| native_geometry(item)==Some("Polyline") && !native_picture_strokes(&item.cim).is_empty()).count();
+    let picture_stroke_preserved_items=items.iter().filter(|item| matches!(native_geometry(item), Some("Polyline" | "Polygon")) && !native_picture_strokes(&item.cim).is_empty()).count();
     let polygon_picture_stroke_items=items.iter().filter(|item| native_geometry(item)==Some("Polygon") && count_cim_type(&item.cim,"CIMPictureStroke")>0).count();
+    let polygon_picture_stroke_preserved_items=items.iter().filter(|item| native_geometry(item)==Some("Polygon") && !native_picture_strokes(&item.cim).is_empty()).count();
     let gradient_stroke_items=items.iter().filter(|item| count_cim_type(&item.cim,"CIMGradientStroke")>0).count();
     let picture_marker_items=items.iter().filter(|item| {
         native_geometry(item)==Some("Point") && find_image_data_url(&item.cim)
@@ -523,15 +546,15 @@ pub fn import_style(source: &Path, output_file: &Path) -> Result<Value> {
         messages.push(format!("Embedded picture fills were converted to repeated image-pattern markers in {picture_fill_preserved_items} of {picture_fill_items} symbol(s); continuous texture placement is approximated."));
     }
     if picture_stroke_items>0 {
-        messages.push(format!("Embedded line picture strokes were converted to image markers in {picture_stroke_preserved_items} symbol(s)."));
+        messages.push(format!("Embedded picture strokes were converted to image markers in {picture_stroke_preserved_items} of {picture_stroke_items} symbol(s)."));
     }
     if polygon_picture_stroke_items>0 {
-        messages.push(format!("Polygon picture outlines in {polygon_picture_stroke_items} symbol(s) are not yet reproduced; RustGIS does not currently draw image-marker strokes along polygon boundaries."));
+        messages.push(format!("Polygon picture outlines were converted to image-marker strokes in {polygon_picture_stroke_preserved_items} of {polygon_picture_stroke_items} polygon symbol(s); spacing along the boundary is approximated."));
     }
     if gradient_stroke_items>0 {
         messages.push(format!("Gradient strokes in {gradient_stroke_items} symbol(s) are not yet reproduced."));
     }
-    Ok(json!({"messages":messages,"style_items":items.len(),"imported_items":imported,"skipped_items":skipped,"simplified_items":simplified_items,"picture_marker_items":picture_marker_items,"renamed_duplicate_names":renamed_duplicates,"picture_fill_items":picture_fill_items,"picture_stroke_items":picture_stroke_items,"picture_fill_preserved_items":picture_fill_preserved_items,"picture_stroke_preserved_items":picture_stroke_preserved_items,"polygon_picture_stroke_items":polygon_picture_stroke_items,"gradient_stroke_items":gradient_stroke_items,"output_file":output_file.display().to_string()}))
+    Ok(json!({"messages":messages,"style_items":items.len(),"imported_items":imported,"skipped_items":skipped,"simplified_items":simplified_items,"picture_marker_items":picture_marker_items,"renamed_duplicate_names":renamed_duplicates,"picture_fill_items":picture_fill_items,"picture_stroke_items":picture_stroke_items,"picture_fill_preserved_items":picture_fill_preserved_items,"picture_stroke_preserved_items":picture_stroke_preserved_items,"polygon_picture_stroke_items":polygon_picture_stroke_items,"polygon_picture_stroke_preserved_items":polygon_picture_stroke_preserved_items,"gradient_stroke_items":gradient_stroke_items,"output_file":output_file.display().to_string()}))
 }
 
 #[cfg(test)]
@@ -584,7 +607,7 @@ mod tests {
             tags: String::new(),
             cim: json!({
                 "type":"CIMPolygonSymbol",
-                "symbolLayers":[picture_layer("CIMPictureFill", 9.0)]
+                "symbolLayers":[picture_layer("CIMPictureFill", 9.0), picture_layer("CIMPictureStroke", 6.0)]
             }),
         };
         let line = StyleItem {
@@ -599,11 +622,12 @@ mod tests {
         let native_polygon = native_style_item(&polygon).unwrap();
         let native_line = native_style_item(&line).unwrap();
         assert_eq!(native_polygon["fill_layers"].as_array().unwrap().len(), 1);
-        assert!(native_polygon["line_strokes"].as_array().unwrap().is_empty());
+        assert_eq!(native_polygon["line_strokes"].as_array().unwrap().len(), 1);
         assert_eq!(native_line["line_strokes"].as_array().unwrap().len(), 1);
         assert_eq!(native_polygon["fill_layers"][0]["pattern"]["kind"], "dots");
         assert!(native_polygon["fill_layers"][0]["pattern"]["marker"]["Picture"].as_str().is_some());
         assert!(native_line["line_strokes"][0]["markers"]["mark"]["marker"]["Picture"].as_str().is_some());
+        assert!(native_polygon["line_strokes"][0]["markers"]["mark"]["marker"]["Picture"].as_str().is_some());
     }
 
     #[test]
@@ -642,7 +666,7 @@ mod tests {
         db.execute("INSERT INTO ITEMS (ITEM, CLASS, CATEGORY, NAME, TAGS, CONTENT) VALUES (1, 3, 'Test', 'Test marker', 'demo', ?1)",
             [r#"{"type":"CIMPointSymbol","image":"data:image/png;base64,\niVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HA\nwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=\n","symbol":{"type":"CIMSymbolReference","symbol":{"type":"CIMPointSymbol","symbolLayers":[{"type":"CIMCharacterMarker"}]}}}"#.to_string() + "\0"]).unwrap();
         db.execute("INSERT INTO ITEMS (ITEM, CLASS, CATEGORY, NAME, TAGS, CONTENT) VALUES (2, 5, 'Test', 'Test marker', 'demo', ?1)",
-            [r#"{"type":"CIMPolygonSymbol","symbolLayers":[{"type":"CIMPictureFill"}]}"#]).unwrap();
+            [r#"{"type":"CIMPolygonSymbol","symbolLayers":[{"type":"CIMPictureFill","url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII="},{"type":"CIMPictureStroke","url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII="}]}"#]).unwrap();
         drop(db);
 
         let output = temp.path().join("sample.rgisstyle");
@@ -655,18 +679,24 @@ mod tests {
         assert_eq!(result["skipped_items"], 0);
         assert_eq!(result["simplified_items"], 1);
         assert_eq!(result["picture_fill_items"], 1);
+        assert_eq!(result["picture_fill_preserved_items"], 1);
+        assert_eq!(result["picture_stroke_items"], 1);
+        assert_eq!(result["picture_stroke_preserved_items"], 1);
+        assert_eq!(result["polygon_picture_stroke_items"], 1);
+        assert_eq!(result["polygon_picture_stroke_preserved_items"], 1);
         assert_eq!(result["picture_marker_items"], 1);
         assert_eq!(result["renamed_duplicate_names"], 1);
         assert!(output.is_file());
         let native: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
         assert_eq!(native["format"], 2);
-        assert_eq!(native["requires"], json!(["picture-markers"]));
+        assert_eq!(native["requires"], json!(["style-symbol-layers", "picture-markers"]));
         assert_eq!(native["styles"][0]["name"], "Test marker");
         assert_eq!(native["styles"][0]["geometry"], "Point");
         assert_eq!(native["styles"][0]["renderer"]["Single"]["marker"]["Picture"], "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/pYQAAAAASUVORK5CYII=");
         assert_eq!(native["styles"][1]["name"], "Test marker (Polygon)");
         assert_eq!(native["styles"][1]["geometry"], "Polygon");
         assert!(result["messages"].as_array().unwrap().iter().any(|m| m.as_str().unwrap().contains("picture fills")));
+        assert!(result["messages"].as_array().unwrap().iter().any(|m| m.as_str().unwrap().contains("Polygon picture outlines were converted")));
 
     }
 }
